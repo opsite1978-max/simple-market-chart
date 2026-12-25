@@ -555,6 +555,16 @@ legend{font:600 12px var(--sans);color:var(--accent);padding:0;margin-bottom:6px
     <label>同向間隔 <input id="resCool" type="number" min="1" max="200" style="width:50px" aria-label="共振同向間隔"></label>
     <span id="resNote" style="color:var(--muted);font-size:12px"></span>
   </div>
+  <div class="bar" id="hwControls" style="padding:8px 10px;background:var(--panel);border:1px solid var(--line);border-radius:6px">
+    <button type="button" class="iconbtn" id="hwToggle">Highway 近似：開</button>
+    <label>顯示 <select id="hwMode" class="selp"><option value="fitted">整段擬合</option><option value="live">逐根即時</option></select></label>
+    <label>週期 <input id="hwPeriod" type="number" min="30" max="500" style="width:60px" aria-label="Highway 週期"></label>
+    <label>階數 <input id="hwDegree" type="number" min="1" max="4" style="width:48px" aria-label="Highway 迴歸階數"></label>
+    <label>倍數1 <input id="hwDev1" type="number" min="0.1" max="10" step="0.01" style="width:56px" aria-label="Highway 第一層倍數"></label>
+    <label>倍數2 <input id="hwDev2" type="number" min="0.1" max="10" step="0.01" style="width:56px" aria-label="Highway 第二層倍數"></label>
+    <label>倍數3 <input id="hwDev3" type="number" min="0.1" max="10" step="0.01" style="width:56px" aria-label="Highway 第三層倍數"></label>
+    <span id="hwNote" style="color:var(--muted);font-size:12px"></span>
+  </div>
   <div class="msg ok" id="msg" role="status"><span class="dot"></span><span id="msgText">準備中…</span></div>
 
   <div class="tools" id="tools" role="toolbar" aria-label="畫圖工具">
@@ -6221,7 +6231,28 @@ function makeOuterEnvelope(inner,big,b,cfg){
   build(big.mid,big.upper,big.lower,inner.upper,inner.lower,upper,lower);
   build(big.liveMid,big.liveUp,big.liveDn,inner.liveUp,inner.liveDn,liveUp,liveDn);
   return {upper,lower,liveUp,liveDn};
-}// 背景資料（籌碼、大盤、股本…）陸續到齊時合併成一次重算，不會連續卡好幾次
+}// Highway 近似版：四階多項式迴歸及殘差標準差；原版寬度定義未知。
+function calcHighwayApprox(b,cfg){
+  const n=b.n, p=cfg.degree+1, len=cfg.period, mid=nanArr(n), ups=[nanArr(n),nanArr(n),nanArr(n)], dns=[nanArr(n),nanArr(n),nanArr(n)];
+  if(n<len) return {mid,ups,dns};
+  const basis=Array.from({length:len},(_,i)=>{const x=-1+2*i/(len-1),v=new Float64Array(p);v[0]=1;for(let k=1;k<p;k++)v[k]=v[k-1]*x;return v;});
+  const gram=Array.from({length:p},()=>new Float64Array(p));
+  for(const v of basis)for(let i=0;i<p;i++)for(let j=0;j<p;j++)gram[i][j]+=v[i]*v[j];
+  function fit(end){
+    const mat=gram.map((row,i)=>{let v=0;for(let j=0;j<len;j++)v+=basis[j][i]*b.c[end-len+1+j];return [...row,v];});
+    for(let col=0;col<p;col++){let pivot=col;for(let j=col+1;j<p;j++)if(Math.abs(mat[j][col])>Math.abs(mat[pivot][col]))pivot=j;if(Math.abs(mat[pivot][col])<1e-12)return null;[mat[col],mat[pivot]]=[mat[pivot],mat[col]];const v=mat[col][col];for(let j=col;j<=p;j++)mat[col][j]/=v;for(let i=0;i<p;i++)if(i!==col){const a=mat[i][col];for(let j=col;j<=p;j++)mat[i][j]-=a*mat[col][j];}}
+    const coef=mat.map(r=>r[p]),pred=new Float64Array(len);let ss=0;
+    for(let j=0;j<len;j++){let v=0;for(let k=0;k<p;k++)v+=basis[j][k]*coef[k];pred[j]=v;const e=b.c[end-len+1+j]-v;ss+=e*e;}
+    return {pred,dev:Math.sqrt(ss/len)};
+  }
+  const mult=[cfg.dev1,cfg.dev2,cfg.dev3];
+  function set(i,y,dev){mid[i]=y;for(let k=0;k<3;k++){ups[k][i]=y+mult[k]*dev;dns[k][i]=y-mult[k]*dev;}}
+  if(cfg.mode==='fitted'){const end=n-1,f=fit(end);if(f)for(let j=0;j<len;j++)set(end-len+1+j,f.pred[j],f.dev);}
+  else for(let i=len-1;i<n;i++){const f=fit(i);if(f)set(i,f.pred[len-1],f.dev);}
+  return {mid,ups,dns};
+}
+
+// 背景資料（籌碼、大盤、股本…）陸續到齊時合併成一次重算，不會連續卡好幾次
 let recSoonT = 0;
 function recomputeSoon(){ clearTimeout(recSoonT); recSoonT = setTimeout(recompute, 60); }
 function recompute(){
@@ -6231,6 +6262,7 @@ function recompute(){
   const rows0 = RAW.rows;   // 一律顯示完整行情，不使用模擬回放
   B = makeBars(RAW.tf && RAW.tf !== 'D' ? rows0 : aggregate(rows0, iv), iv, RAW.sample);
   R = {};
+  if(HW_CFG.on) R.highwayApprox=calcHighwayApprox(B,HW_CFG);
   if (TMA_CFG.on || RES_CFG.outer || RES_CFG.signals){
     R.simpleTMA = calcSimpleTMA(B, TMA_CFG);
     if(RES_CFG.outer || RES_CFG.signals){
@@ -6724,11 +6756,16 @@ function drawMain(p, i0, i1, ci){
   const outer=R.outerEnvelope;
   if(outer && RES_CFG.outer && TMA_CFG.mode !== 'live') arrs.push(outer.upper,outer.lower);
   if(outer && RES_CFG.outer && TMA_CFG.mode !== 'smooth') arrs.push(outer.liveUp,outer.liveDn);
+  const hw=R.highwayApprox; if(hw) arrs.push(hw.ups[2],hw.dns[2]);
   const [mn0, mx0] = extent(arrs, i0, i1, ok ? markerExtra(r.ev, i0, i1) : null);
   const pad = (mx0 - mn0) * 0.04;
   S = makeScale(p.top, p.h, ...rng('main', mn0 - pad, mx0 + pad), 42, 8);
   gridAndAxis(0, fmtP);
 
+  if(hw){
+    fillBetween(i=>hw.ups[0][i],i=>hw.ups[2][i],()=> 'rgba(180,30,45,.13)',i0,i1);
+    fillBetween(i=>hw.dns[0][i],i=>hw.dns[2][i],()=> 'rgba(180,30,45,.13)',i0,i1);
+  }
   // volume
   if (UI.showVolume){
     let vmax = 0; for (let i = i0; i <= i1; i++) if (B.v[i] > vmax) vmax = B.v[i];
@@ -6816,6 +6853,11 @@ function drawMain(p, i0, i1, ci){
     if(outer && RES_CFG.outer && TMA_CFG.mode !== 'live'){line(outer.upper,'#b57cff',2);line(outer.lower,'#b57cff',2);}
     if(outer && RES_CFG.outer && TMA_CFG.mode !== 'smooth'){line(outer.liveUp,'#a786e8',1,[5,3]);line(outer.liveDn,'#a786e8',1,[5,3]);}
     if(RES_CFG.signals && R.resMarks) visibleMarkers(R.resMarks,i0,i1);
+  }
+  if(hw){
+    const colors=['#22cde3','#ee4e4e','#a90000'];
+    for(let k=0;k<3;k++) for(const v of [hw.ups[k],hw.dns[k]])strokeSeries(i=>v[i],()=>colors[k],i0,i1,k===0?1.5:1);
+    strokeSeries(i=>hw.mid[i],()=> '#88a5bc',i0,i1,1,[4,3]);
   }
   if (true){
     axisTag(B.c[B.n - 1], B.c[B.n - 1] >= B.o[B.n - 1] ? CC.up : CC.down, '#fff', fmtP);
@@ -12443,6 +12485,7 @@ window.addEventListener('keydown', e => { if (e.key === 'Escape' && !document.ge
 window.addEventListener('resize', () => { if (!document.getElementById('btModal').hidden && BTRES) btDrawEq(BTRES); });
 
 // Separate settings keep the original chart and saved drawings intact.
+const HW_CFG=Object.assign({on:true,mode:'fitted',period:200,degree:4,dev1:1.27,dev2:1.618,dev3:2.618},LS.get(PFX+'highwayApprox',{}));
 const TMA_CFG = Object.assign({on:true,mode:'smooth',half:56,mult:1,dev:1.618,smooth:12}, LS.get(PFX+'tmaChannel',{}));
 const RES_CFG=Object.assign({outer:true,signals:true,ratio:3,dev:2.4,spacing:0.6,window:12,cool:20,margin:0.15},LS.get(PFX+'resChannel',{}));
 if(!RES_CFG.independentV2){RES_CFG.signals=false;RES_CFG.independentV2=true;LS.set(PFX+'resChannel',RES_CFG);}
@@ -12457,6 +12500,12 @@ document.getElementById('tmaToggle').onclick=()=>{TMA_CFG.on=!TMA_CFG.on;tmaUpda
 document.getElementById('tmaMode').onchange=e=>{TMA_CFG.mode=e.target.value;tmaUpdate();};
 for(const [id,k,min,max,integer] of [['tmaHalf','half',5,200,true],['tmaMult','mult',1,8,true],['tmaDev','dev',0.1,20,false],['tmaSmooth','smooth',0,60,true]]) document.getElementById(id).onchange=e=>{let v=Number(e.target.value);if(!Number.isFinite(v))v=TMA_CFG[k];v=Math.min(max,Math.max(min,v));TMA_CFG[k]=integer?Math.round(v):v;tmaUpdate();};
 tmaControls();
+function hwControls(){const $=id=>document.getElementById(id),t=$('hwToggle');t.textContent='Highway 近似：'+(HW_CFG.on?'開':'關');t.setAttribute('aria-pressed',String(!!HW_CFG.on));$('hwMode').value=HW_CFG.mode;for(const [id,k] of [['hwPeriod','period'],['hwDegree','degree'],['hwDev1','dev1'],['hwDev2','dev2'],['hwDev3','dev3']])$(id).value=HW_CFG[k];$('hwNote').textContent=!HW_CFG.on?'':HW_CFG.mode==='fitted'?'近似版：最近一段回歸，歷史線會重算；原始算法未知':'近似版：逐根計算，已收盤值在資料不變時不回改';}
+function hwUpdate(){LS.set(PFX+'highwayApprox',HW_CFG);hwControls();recompute();}
+document.getElementById('hwToggle').onclick=()=>{HW_CFG.on=!HW_CFG.on;hwUpdate();};
+document.getElementById('hwMode').onchange=e=>{HW_CFG.mode=e.target.value;hwUpdate();};
+for(const [id,k,min,max,integer] of [['hwPeriod','period',30,500,true],['hwDegree','degree',1,4,true],['hwDev1','dev1',0.1,10,false],['hwDev2','dev2',0.1,10,false],['hwDev3','dev3',0.1,10,false]])document.getElementById(id).onchange=e=>{let v=Number(e.target.value);if(!Number.isFinite(v))v=HW_CFG[k];v=Math.max(min,Math.min(max,v));HW_CFG[k]=integer?Math.round(v):v;hwUpdate();};
+hwControls();
 function resControls(){
   const $=id=>document.getElementById(id);
   for(const [id,k,label] of [['outerToggle','outer','大通道'],['resToggle','signals','共振轉折']]){ $(id).textContent=label+'：'+(RES_CFG[k]?'開':'關');$(id).setAttribute('aria-pressed',String(!!RES_CFG[k])); }
@@ -12574,6 +12623,7 @@ if (document.fonts && document.fonts.ready) document.fonts.ready.then(schedule);
 
 </body>
 </html>
+
 
 
 
