@@ -6811,8 +6811,8 @@ function drawMain(p, i0, i1, ci){
   }
   if (tma){
     const line=(a,c,w,d)=>strokeSeries(i=>a[i],()=>c,i0,i1,w,d);
-    if(TMA_CFG.on && TMA_CFG.mode !== 'live'){line(tma.upper,'#e9b500',2);line(tma.lower,'#e9b500',2);if(CHANNEL_VIEW!=='clean')line(tma.mid,'#9e9e9e',1);}
-    if(TMA_CFG.on && TMA_CFG.mode !== 'smooth'){line(tma.liveUp,'#29b6f6',1);line(tma.liveDn,'#29b6f6',1);if(CHANNEL_VIEW!=='clean')line(tma.liveMid,'#29b6f6',1,[4,3]);}
+    if(TMA_CFG.on && TMA_CFG.mode !== 'live'){line(tma.upper,'#e9b500',2);line(tma.lower,'#e9b500',2);line(tma.mid,CHANNEL_VIEW==='clean'?'#c59200':'#9e9e9e',1.3,[5,3]);}
+    if(TMA_CFG.on && TMA_CFG.mode !== 'smooth'){line(tma.liveUp,'#29b6f6',1);line(tma.liveDn,'#29b6f6',1);line(tma.liveMid,'#29b6f6',1,[4,3]);}
   }
   if(sup){
     const clean=CHANNEL_VIEW==='clean';
