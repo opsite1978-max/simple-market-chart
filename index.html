@@ -419,6 +419,8 @@ legend{font:600 12px var(--sans);color:var(--accent);padding:0;margin-bottom:6px
 </style>
 <style>
 .top nav, .bar > .tog:not(#togAdj):not(#togLive):not(#togBD), #togFav, #btnFavSave, #btnOrder, #btnATM, #btnSim, #btnBT, #btnSettings, .chipsec, .below, #simSec, #simHud, #atmSec, #opsSec, #vbSec, #jwSec, #ckSec, #wmSec, #valSec { display:none!important; }
+.quick-indicators > .tog{display:inline-flex!important;align-items:center}
+.quick-indicators{gap:6px;flex-wrap:wrap}
 .top{padding:8px 0} .brand h1{font-size:20px!important} .brand .sub{color:#d9a85c!important} .chart-wrap{height:clamp(480px,72vh,920px)}
 @media(max-width:600px){.sym{width:100%}.sym input{width:auto;flex:1}.chart-wrap{height:65vh;min-height:420px}}
 </style></head>
@@ -537,6 +539,13 @@ legend{font:600 12px var(--sans);color:var(--accent);padding:0;margin-bottom:6px
     <button class="iconbtn" id="btnSettings">指標設定</button>
   </div>
 
+  <div class="bar quick-indicators" role="group" aria-label="主圖指標開關">
+    <button type="button" class="tog" id="quickTMA" aria-pressed="false">TMA 通道</button>
+    <button type="button" class="tog" id="quickHW" aria-pressed="false">Highway</button>
+    <button type="button" class="tog" id="quickSuper" aria-pressed="false">轉折通道</button>
+    <button type="button" class="iconbtn" id="quickSettings" aria-expanded="false" aria-controls="indicatorDetails">指標設定 ▾</button>
+  </div>
+  <div id="indicatorDetails" hidden>
   <div class="bar" id="channelViewControls" style="padding:8px 10px;background:var(--panel);border:1px solid var(--line);border-radius:6px">
     <label>通道畫面 <select id="channelViewMode" class="selp"><option value="clean">清晰整合</option><option value="detail">完整細節</option></select></label>
     <span style="font-size:12px;color:var(--muted)">黃色：TMA　｜　青藍／淡紅：Highway　｜　紅綠虛線及箭頭：轉折通道</span>
@@ -565,6 +574,7 @@ legend{font:600 12px var(--sans);color:var(--accent);padding:0;margin-bottom:6px
     <label>確認根數 <input id="superGap" type="number" min="1" max="50" style="width:55px"></label>
     <label>顯示根數 <input id="superBars" type="number" min="50" max="5000" style="width:65px"></label>
     <span style="color:var(--muted);font-size:12px">近似版：以左右高低點確認轉折，箭頭延遲確認；並非原指標公式</span>
+  </div>
   </div>
   <div class="msg ok" id="msg" role="status"><span class="dot"></span><span id="msgText">準備中…</span></div>
 
@@ -12467,6 +12477,22 @@ document.getElementById('hwToggle').onclick=()=>{HW_CFG.on=!HW_CFG.on;hwUpdate()
 document.getElementById('hwMode').onchange=e=>{HW_CFG.mode=e.target.value;hwUpdate();};
 for(const [id,k,min,max,integer] of [['hwPeriod','period',30,500,true],['hwDegree','degree',1,4,true],['hwDev1','dev1',0.1,10,false],['hwDev2','dev2',0.1,10,false],['hwDev3','dev3',0.1,10,false]])document.getElementById(id).onchange=e=>{let v=Number(e.target.value);if(!Number.isFinite(v))v=HW_CFG[k];v=Math.max(min,Math.min(max,v));HW_CFG[k]=integer?Math.round(v):v;hwUpdate();};
 hwControls();
+// Compact controls mirror the existing settings and preserve their stored values.
+function syncQuickIndicators(){
+  for(const [quick,source,label] of [['quickTMA','tmaToggle','TMA 通道'],['quickHW','hwToggle','Highway'],['quickSuper','superToggle','轉折通道']]){
+    const active=document.getElementById(source).getAttribute('aria-pressed')==='true';
+    const button=document.getElementById(quick);button.setAttribute('aria-pressed',String(active));button.textContent=label+'：'+(active?'開':'關');
+  }
+}
+for(const [quick,source] of [['quickTMA','tmaToggle'],['quickHW','hwToggle'],['quickSuper','superToggle']]){
+  document.getElementById(quick).onclick=()=>document.getElementById(source).click();
+  document.getElementById(source).addEventListener('click',syncQuickIndicators);
+}
+document.getElementById('quickSettings').onclick=()=>{
+  const details=document.getElementById('indicatorDetails'), button=document.getElementById('quickSettings');
+  details.hidden=!details.hidden;button.setAttribute('aria-expanded',String(!details.hidden));button.textContent=details.hidden?'指標設定 ▾':'收合設定 ▴';
+};
+syncQuickIndicators();
 /* ═════════════ boot ═════════════ */
 var URL_ON = new URLSearchParams(location.search).get('on') || '';
 /* ═════════════ 選色盤（取代原生的 <input type=color>） ═════════════
