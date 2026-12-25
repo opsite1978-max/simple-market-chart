@@ -536,6 +536,10 @@ legend{font:600 12px var(--sans);color:var(--accent);padding:0;margin-bottom:6px
     <button class="iconbtn" id="btnSettings">指標設定</button>
   </div>
 
+  <div class="bar" id="channelViewControls" style="padding:8px 10px;background:var(--panel);border:1px solid var(--line);border-radius:6px">
+    <label>通道畫面 <select id="channelViewMode" class="selp"><option value="clean">清晰整合</option><option value="detail">完整細節</option></select></label>
+    <span style="font-size:12px;color:var(--muted)">黃色：TMA　｜　青藍／淡紅：Highway　｜　紅綠虛線及箭頭：轉折通道</span>
+  </div>
   <div class="bar" id="tmaControls" style="padding:8px 10px;background:var(--panel);border:1px solid var(--line);border-radius:6px">
     <button type="button" class="iconbtn" id="tmaToggle" aria-pressed="true">TMA+CG 通道：開</button>
     <label>模式 <select id="tmaMode" class="selp"><option value="smooth">平滑通道</option><option value="live">即時通道</option><option value="both">兩者</option></select></label>
@@ -6720,8 +6724,9 @@ function drawMain(p, i0, i1, ci){
   gridAndAxis(0, fmtP);
 
   if(hw){
-    fillBetween(i=>hw.ups[0][i],i=>hw.ups[2][i],()=> 'rgba(180,30,45,.13)',i0,i1);
-    fillBetween(i=>hw.dns[0][i],i=>hw.dns[2][i],()=> 'rgba(180,30,45,.13)',i0,i1);
+    const shade=CHANNEL_VIEW==='clean'?'rgba(180,45,60,.055)':'rgba(180,30,45,.13)';
+    fillBetween(i=>hw.ups[0][i],i=>hw.ups[2][i],()=>shade,i0,i1);
+    fillBetween(i=>hw.dns[0][i],i=>hw.dns[2][i],()=>shade,i0,i1);
   }
   // volume
   if (UI.showVolume){
@@ -6805,21 +6810,22 @@ function drawMain(p, i0, i1, ci){
   }
   if (tma){
     const line=(a,c,w,d)=>strokeSeries(i=>a[i],()=>c,i0,i1,w,d);
-    if(TMA_CFG.on && TMA_CFG.mode !== 'live'){line(tma.upper,'#ffd400',2);line(tma.lower,'#ffd400',2);line(tma.mid,'#9e9e9e',1);}
-    if(TMA_CFG.on && TMA_CFG.mode !== 'smooth'){line(tma.liveUp,'#29b6f6',1);line(tma.liveDn,'#29b6f6',1);line(tma.liveMid,'#29b6f6',1,[4,3]);}
-
+    if(TMA_CFG.on && TMA_CFG.mode !== 'live'){line(tma.upper,'#e9b500',2);line(tma.lower,'#e9b500',2);if(CHANNEL_VIEW!=='clean')line(tma.mid,'#9e9e9e',1);}
+    if(TMA_CFG.on && TMA_CFG.mode !== 'smooth'){line(tma.liveUp,'#29b6f6',1);line(tma.liveDn,'#29b6f6',1);if(CHANNEL_VIEW!=='clean')line(tma.liveMid,'#29b6f6',1,[4,3]);}
   }
   if(sup){
-    strokeSeries(i=>sup.upper[i],()=> '#eb3030',i0,i1,1.4);
-    strokeSeries(i=>sup.lower[i],()=> '#17b75c',i0,i1,1.4);
-    ctx.save();ctx.textAlign='center';ctx.font='bold 16px sans-serif';
-    for(let i=i0;i<=i1;i++){if(sup.up[i]){ctx.fillStyle='#17b75c';ctx.fillText('▲',X(i),S.y(B.l[i])+17);} if(sup.down[i]){ctx.fillStyle='#eb3030';ctx.fillText('▼',X(i),S.y(B.h[i])-7);}}
+    const clean=CHANNEL_VIEW==='clean';
+    strokeSeries(i=>sup.upper[i],()=>clean?'rgba(218,66,66,.65)':'#eb3030',i0,i1,clean?1:1.4,clean?[4,4]:[]);
+    strokeSeries(i=>sup.lower[i],()=>clean?'rgba(20,155,92,.68)':'#17b75c',i0,i1,clean?1:1.4,clean?[4,4]:[]);
+    ctx.save();ctx.textAlign='center';ctx.font=clean?'bold 12px sans-serif':'bold 16px sans-serif';
+    for(let i=i0;i<=i1;i++){if(sup.up[i]){ctx.fillStyle='#17a75c';ctx.fillText('▲',X(i),S.y(B.l[i])+(clean?13:17));} if(sup.down[i]){ctx.fillStyle='#e34444';ctx.fillText('▼',X(i),S.y(B.h[i])-7);}}
     ctx.restore();
   }
   if(hw){
-    const colors=['#22cde3','#ee4e4e','#a90000'];
-    for(let k=0;k<3;k++) for(const v of [hw.ups[k],hw.dns[k]])strokeSeries(i=>v[i],()=>colors[k],i0,i1,k===0?1.5:1);
-    strokeSeries(i=>hw.mid[i],()=> '#88a5bc',i0,i1,1,[4,3]);
+    const clean=CHANNEL_VIEW==='clean';
+    const colors=clean?['rgba(0,158,182,.75)','rgba(214,79,92,.35)','rgba(182,52,67,.6)']:['#22cde3','#ee4e4e','#a90000'];
+    for(let k=0;k<3;k++){if(clean && k===1)continue;for(const v of [hw.ups[k],hw.dns[k]])strokeSeries(i=>v[i],()=>colors[k],i0,i1,k===0?1.3:1);}
+    if(!clean)strokeSeries(i=>hw.mid[i],()=> '#88a5bc',i0,i1,1,[4,3]);
   }
   if (true){
     axisTag(B.c[B.n - 1], B.c[B.n - 1] >= B.o[B.n - 1] ? CC.up : CC.down, '#fff', fmtP);
@@ -12446,6 +12452,11 @@ document.getElementById('btScrim').onclick = closeBT;
 window.addEventListener('keydown', e => { if (e.key === 'Escape' && !document.getElementById('btModal').hidden) closeBT(); });
 window.addEventListener('resize', () => { if (!document.getElementById('btModal').hidden && BTRES) btDrawEq(BTRES); });
 
+// View mode changes drawing only; indicator calculations and saved switches remain separate.
+let CHANNEL_VIEW=LS.get(PFX+'channelViewMode','clean');
+if(CHANNEL_VIEW!=='clean' && CHANNEL_VIEW!=='detail') CHANNEL_VIEW='clean';
+document.getElementById('channelViewMode').value=CHANNEL_VIEW;
+document.getElementById('channelViewMode').onchange=e=>{CHANNEL_VIEW=e.target.value==='detail'?'detail':'clean';LS.set(PFX+'channelViewMode',CHANNEL_VIEW);draw();};
 // Separate settings keep the original chart and saved drawings intact.
 const SUPER_CFG=Object.assign({on:true,gap:4,bars:500},LS.get(PFX+'superApprox',{}));
 function superControls(){document.getElementById('superToggle').textContent='轉折通道近似：'+(SUPER_CFG.on?'開':'關');document.getElementById('superToggle').setAttribute('aria-pressed',String(!!SUPER_CFG.on));document.getElementById('superGap').value=SUPER_CFG.gap;document.getElementById('superBars').value=SUPER_CFG.bars;}
