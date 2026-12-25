@@ -417,7 +417,7 @@ legend{font:600 12px var(--sans);color:var(--accent);padding:0;margin-bottom:6px
 .preset-row button{border:1px solid var(--line2);background:var(--panel2);border-radius:999px;padding:5px 12px;font-size:12.5px}
 </style>
 <style>
-.top nav, .brand .install, .bar > .tog:not(#togAdj):not(#togLive), #togFav, #btnFavSave, #btnOrder, #btnATM, #btnSim, #btnBT, #btnSettings, .chipsec, .below, #simSec, #simHud, #atmSec, #opsSec, #vbSec, #jwSec, #ckSec, #wmSec, #valSec { display:none!important; }
+.top nav, .brand .install, .bar > .tog:not(#togAdj):not(#togLive):not(#togBD), #togFav, #btnFavSave, #btnOrder, #btnATM, #btnSim, #btnBT, #btnSettings, .chipsec, .below, #simSec, #simHud, #atmSec, #opsSec, #vbSec, #jwSec, #ckSec, #wmSec, #valSec { display:none!important; }
 .top{padding:8px 0} .brand h1{font-size:20px!important} .brand .sub{color:#d9a85c!important} .chart-wrap{height:clamp(480px,72vh,920px)}
 @media(max-width:600px){.sym{width:100%}.sym input{width:auto;flex:1}.chart-wrap{height:65vh;min-height:420px}}
 </style></head>
@@ -480,7 +480,7 @@ legend{font:600 12px var(--sans);color:var(--accent);padding:0;margin-bottom:6px
     <button class="tog" id="togVL" aria-pressed="true">布林谷底線</button>
     <button class="tog" id="togTG" aria-pressed="true" title="龜苓膏：權證買方溫度計（時間價值、波動）">龜苓膏</button>
     <button class="tog" id="togDK" aria-pressed="true" title="多空趨勢（通達信公式＋回測優化的底、頂）">多空趨勢</button>
-    <button class="tog" id="togBD" aria-pressed="true" title="神奇波段頂底：短波／長波、動態上下界、優化的底與頂">神奇波段</button>
+    <button class="tog" id="togBD" aria-pressed="true" title="神奇波段：短波、長波及固定 80／50／20 參考線">神奇波段</button>
     <button class="tog" id="togKM" aria-pressed="true" title="KD＋MACD 合一：動態上中下界、雙金叉底、頂★">KD+MACD</button>
     <button class="tog" id="togBWT" aria-pressed="true" title="BotWT×3 波浪趨勢 × 三段波浪：±53 超買超賣、±60 極端，跌滿三段又在超賣區金叉＝ACE BUY">BotWT×3</button>
     <button class="tog" id="togDCO" aria-pressed="true" title="主週期震盪：量出目前主要週期和相位，±35 轉折線、±60 外界線；順勢的週期低點標「買」（回測過）">主週期</button>
@@ -2409,7 +2409,7 @@ if (!UI.theme){ try { UI.theme = JSON.parse(localStorage.getItem('twchart.settin
 if (!UI.nightV2){ UI.nightV2 = 1; UI.night = true; }
 if (!UI.viewV3){ UI.viewV3 = 1; UI.viewV2 = 1; for (const k of ['showZ', 'showD', 'showBB', 'showVL', 'showTG', 'showIN', 'showDX', 'showJP', 'showCP', 'showDK', 'showZXP']) UI[k] = true; }
 for (const k of Object.keys(UI)) if (k.startsWith('show') && k !== 'showVolume' && k !== 'showZoom') UI[k] = false;
-UI.showMys = false; UI.atmOpen = false; UI.subMarks = false; UI.sim = false;
+UI.showBD = LS.get(PFX + 'bdPaneEnabled', true); UI.showMys = false; UI.atmOpen = false; UI.subMarks = false; UI.sim = false;
 if (!UI.weights || !UI.weights.main) UI.weights = { main:3, z:1.35, d:1.35 };
 const DEF_W = Object.assign({ main:3, z:1.35, d:1.35, b4:2.2, sf:1.2, op:1.6, opv:1.0, atm:1.5 }, { bb:1.1, vl:1.2, tg:1.2, in:1.3, dx:1.3, jp:1.3, cp:1.4, dk:1.3, zx:1.3, ls:1.3, md:1.4, bd:1.4, km:1.4, kmo:1.4, vxt:1.4, dco:1.4, bwt:1.4, ym:1.4, sdb:1.4, cci:1.4, kp:1.4, jj:1.3, qj:1.6, cd:1.4, smi:1.3, tp:1.3, lbb:1.5, wl:1.7, sy:1.6, hm:1.6, vo:1.5, bbx:1.2, camo:1.5, so:1.9, dz:1.6, lx:1.4, lhb:1.5, qlw:1.3 });
 UI.weights = Object.assign({}, DEF_W, UI.weights);
@@ -6964,6 +6964,7 @@ function showPane(id, on){
     if (max > 0){ const on2 = PANES.filter(x => UI[x.flag]).map(x => x.id).sort((a, b) => UI.paneOrder.indexOf(a) - UI.paneOrder.indexOf(b));
       while (on2.length > max){ const k = on2.shift(); UI[PANES.find(x => x.id === k).flag] = false; UI.paneOrder = UI.paneOrder.filter(x => x !== k); } }
   } else UI[pp.flag] = false;
+  if (id === 'bd') LS.set(PFX + 'bdPaneEnabled', !!UI.showBD);
   saveUI(); syncPaneTabs(); sizeChart();
   if (pp.reload || want) recompute(); else schedule();
 }
@@ -6999,38 +7000,20 @@ function drawStrip(p, i0, i1, ci){
 }
 
 function drawBD(p, i0, i1, ci){
-  const r = R.bd, q = P.bd;
-  if (!r || r.error){ S = makeScale(p.top, p.h, 0, 100, 26, 6); legend([[['神奇波段  ' + (r ? r.error : ''), '#ef6a5f']]], p.top); return; }
-  S = makeScale(p.top, p.h, ...rng('bd', -4, 104), 26, 8);
-  gridAndAxis(0);
-  const W = plotW(), K = v => () => v;
-  const hl = (v, col, dash) => { const y = Math.round(S.y(v)) + 0.5; ctx.strokeStyle = col; ctx.lineWidth = 1; ctx.setLineDash(dash); ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke(); ctx.setLineDash([]); };
-  const bc = UI.theme === 'light' && q.cBand === '#b388ff' ? '#7c4dff' : q.cBand;      // 白底時改深紫，上下界才看得清楚
-  const ln = (v, col, w) => { const y = Math.round(S.y(v)) + 0.5; ctx.strokeStyle = col; ctx.lineWidth = w; ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke(); };
-  if (q.showFixed){ ln(20, rgba(CC.axis, 55), 1); ln(80, rgba(CC.axis, 55), 1); }
-  ln(50, rgba(UI.theme === 'light' ? '#2a3140' : '#c9d1dc', 45), 1.2);
-  if (q.showBand){
-    fillBetween(i => r.UB[i], i => Math.max(r.UB[i], r.K[i]), () => rgba(bc, 55), i0, i1);
-    fillBetween(i => Math.min(r.LB[i], r.K[i]), i => r.LB[i], () => rgba(bc, 55), i0, i1);
-    strokeSeries(i => r.UB[i], () => bc, i0, i1, 2.2);
-    strokeSeries(i => r.LB[i], () => bc, i0, i1, 2.2);
+  const r=R.bd, q=P.bd;
+  S=makeScale(p.top,p.h,0,100,26,8);
+  if(!r || r.error){legend([[['神奇波段 '+(r?r.error:''),'#ef6a5f']]],p.top);return;}
+  const W=plotW();
+  for(const v of [20,50,80]){
+    const y=Math.round(S.y(v))+0.5;
+    ctx.strokeStyle=rgba(CC.axis,v===50?55:38);ctx.lineWidth=v===50?1.2:1;
+    ctx.setLineDash(v===50?[]:[4,4]);ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(W,y);ctx.stroke();ctx.setLineDash([]);
+    ctx.fillStyle=CC.axis;ctx.font='11px sans-serif';ctx.textAlign='left';ctx.textBaseline='middle';ctx.fillText(String(v),W+5,y);
   }
-  // 短波線和訊號線之間：在上紅、在下綠
-  fillBetween(i => r.K[i], i => r.Sg[i], i => rgba(r.K[i] >= r.Sg[i] ? q.cUp : q.cDn, 55), i0, i1);
-  if (q.showLong) strokeSeries(i => r.D3[i], i => r.D3[i] >= r.D3[i - 1] ? q.cLongUp : q.cLongDn, i0, i1, 3);
-  strokeSeries(i => r.Sg[i], () => rgba(CC.axis, 20), i0, i1, 1);
-  strokeSeries(i => r.K[i], i => r.K[i] >= r.Sg[i] ? q.cUp : q.cDn, i0, i1, 2.4);
-  visibleMarkers(r.ev, i0, i1);
-  const ub = r.UB[B.n - 1], lb = r.LB[B.n - 1];
-  if (q.showBand){ if (!isNaN(ub)) axisTag(ub, bc, '#fff', v => fmtNum(v, 0)); if (!isNaN(lb)) axisTag(lb, bc, '#fff', v => fmtNum(v, 0)); }
-  const lv = r.K[B.n - 1]; if (!isNaN(lv)) axisTag(lv, lv >= r.Sg[B.n - 1] ? q.cUp : q.cDn, '#fff', v => fmtNum(v, 0));
-  const k = r.K[ci], zone = !isNaN(r.UB[ci]) && k > r.UB[ci] ? '高於上界' : !isNaN(r.LB[ci]) && k < r.LB[ci] ? '低於下界' : '';
-  const parts = [['神奇波段', CC.axis], ['短波 ' + fmtNum(k, 1), k >= r.Sg[ci] ? q.cUp : q.cDn], [k >= r.Sg[ci] ? '短波在上' : '短波在下', CC.axis]];
-  if (q.showLong) parts.push(['長波 ' + fmtNum(r.D3[ci], 1) + (ci > 0 ? (r.D3[ci] >= r.D3[ci - 1] ? ' 往上' : ' 往下') : ''), ci > 0 && r.D3[ci] >= r.D3[ci - 1] ? q.cLongUp : q.cLongDn]);
-  if (q.showBand && !isNaN(r.UB[ci]) && plotW() >= 620) parts.push(['上界 ' + fmtNum(r.UB[ci], 0) + '・下界 ' + fmtNum(r.LB[ci], 0), bc]);
-  if (zone) parts.push([zone, bc]);
-  for (const tg of r.tag[ci] || []) parts.push(tg);
-  legend([parts], p.top);
+  strokeSeries(i=>r.D3[i],i=>r.D3[i]>=r.D3[i-1]?'#3987ec':'#e99632',i0,i1,1.7);
+  strokeSeries(i=>r.K[i],i=>r.K[i]>=r.Sg[i]?q.cUp:q.cDn,i0,i1,2.3);
+  const k=r.K[ci],long=r.D3[ci];
+  legend([[['神奇波段',CC.axis],['短波 '+fmtNum(k,1), k>=r.Sg[ci]?q.cUp:q.cDn],['長波 '+fmtNum(long,1),long>=r.D3[ci-1]?'#3987ec':'#e99632']]],p.top);
 }
 
 function drawKM(p, i0, i1, ci){
