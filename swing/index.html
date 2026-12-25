@@ -420,6 +420,9 @@ legend{font:600 12px var(--sans);color:var(--accent);padding:0;margin-bottom:6px
 .top nav, .brand .install, .bar > .tog:not(#togAdj):not(#togLive), #togFav, #btnFavSave, #btnOrder, #btnATM, #btnSim, #btnBT, #btnSettings, .chipsec, .below, #simSec, #simHud, #atmSec, #opsSec, #vbSec, #jwSec, #ckSec, #wmSec, #valSec { display:none!important; }
 .top{padding:8px 0} .brand h1{font-size:20px!important} .brand .sub{color:#d9a85c!important} .chart-wrap{height:clamp(480px,72vh,920px)}
 @media(max-width:600px){.sym{width:100%}.sym input{width:auto;flex:1}.chart-wrap{height:65vh;min-height:420px}}
+
+/* Hide configuration rows on the simplified chart. */
+#tokBox, #channelViewControls, #tmaControls, #hwControls, #superControls { display:none !important; }
 </style></head>
 <body>
 <div class="wrap">
