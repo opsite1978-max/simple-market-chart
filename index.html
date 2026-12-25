@@ -12555,7 +12555,7 @@ scanEl('bottomScanStart').onclick=async()=>{
   let checked=0,matched=0,failed=0,insufficient=0,stale=0,total=0;const seenDates=new Map();
   try{
     status.textContent='正在載入上市櫃股票與 ETF 清單…';const universe=await bottomScanUniverse();total=universe.length;if(!total)throw new Error('找不到上市櫃股票與 ETF 清單');
-    const anchorRaw=stockRows(await finmind({dataset:'TaiwanStockPrice',data_id:'2330',start_date:isoDay(dayMs(tpNow().date)-30),end_date:tpNow().date}));
+    const anchorRaw=stockRows(await finmind({dataset:'TaiwanStockPrice',data_id:'2330',start_date:isoDay(dayMs(tpNow().date)-30*864e5),end_date:tpNow().date}));
     const anchorRows=scanClosedRows(anchorRaw,'D');const anchor=anchorRows.length?String(anchorRows[anchorRows.length-1][0]).slice(0,10):'';
     if(!anchor)throw new Error('無法確認最新交易資料日期，未執行掃描');
     const days=isIntra(iv)?({5:18,15:28,30:50,60:90,240:180}[iv]):0;
