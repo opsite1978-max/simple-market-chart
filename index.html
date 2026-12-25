@@ -539,6 +539,20 @@ legend{font:600 12px var(--sans);color:var(--accent);padding:0;margin-bottom:6px
     <button class="iconbtn" id="btnSettings">指標設定</button>
   </div>
 
+  <div class="bar" id="bottomScanControls">
+    <button type="button" class="iconbtn" id="bottomScanToggle" aria-expanded="false" aria-controls="bottomScan">通道低檔選股 ▾</button>
+  </div>
+  <section id="bottomScan" hidden style="padding:12px;border:1px solid var(--line);background:var(--panel);border-radius:8px;margin-bottom:10px">
+    <h2 style="font-size:16px;margin:0 0 8px">黃色通道 × 神奇波段選股</h2>
+    <p style="font-size:12px;color:var(--muted);margin:0 0 8px">最新已收盤 K 棒首次跌破黃色下軌，短波低於 20；以前一根當時的下軌判斷是否首次跌破。採目前 TMA 參數。掃描上市櫃股票與 ETF。</p>
+    <div class="bar" style="padding:0;gap:6px;flex-wrap:wrap">
+      <label>週期 <select id="bottomScanPeriod" class="selp"><option value="D">日 K</option><option value="W">週 K</option><option value="M">月 K</option><option value="5">5 分 K</option><option value="15">15 分 K</option><option value="30">30 分 K</option><option value="60">60 分 K</option><option value="240">4 小時 K</option></select></label>
+      <button type="button" class="iconbtn" id="bottomScanStart">開始掃描</button><button type="button" class="iconbtn" id="bottomScanStop" disabled>停止</button>
+    </div>
+    <p style="font-size:12px;color:var(--muted);margin:8px 0">分 K 依每檔、每個交易日下載；例如 4 小時需約 180 個交易日，首次全市場掃描可能超過一天並大量使用額度。請保持頁面開啟；未完成 K 棒不列入。</p>
+    <p id="bottomScanStatus" role="status" style="font-size:13px;margin:8px 0">選擇週期後開始掃描。</p>
+    <div id="bottomScanList" style="display:flex;flex-wrap:wrap;gap:6px"></div>
+  </section>
   <div class="bar quick-indicators" role="group" aria-label="主圖指標開關">
     <button type="button" class="tog" id="quickTMA" aria-pressed="false">TMA 通道</button>
     <button type="button" class="tog" id="quickHW" aria-pressed="false">Highway</button>
@@ -12493,6 +12507,85 @@ document.getElementById('quickSettings').onclick=()=>{
   details.hidden=!details.hidden;button.setAttribute('aria-expanded',String(!details.hidden));button.textContent=details.hidden?'指標設定 ▾':'收合設定 ▴';
 };
 syncQuickIndicators();
+// Full-market scan: results are shown only after checking each instrument's data.
+const bottomScanState={running:false,stop:false};
+const scanEl=id=>document.getElementById(id);
+scanEl('bottomScanToggle').onclick=()=>{const panel=scanEl('bottomScan');panel.hidden=!panel.hidden;scanEl('bottomScanToggle').setAttribute('aria-expanded',String(!panel.hidden));};
+scanEl('bottomScanStop').onclick=()=>{bottomScanState.stop=true;scanEl('bottomScanStatus').textContent='正在停止，已發出的資料請求完成後停止。';};
+function scanShortWave(b){const pos=nanArr(b.n);for(let i=0;i<b.n;i++){const lo=llv(b.l,34,i),hi=hhv(b.h,34,i);pos[i]=hi>lo?((2*b.c[i]+b.h[i]+b.l[i])/4-lo)/(hi-lo)*100:0;}return tdxEMA(pos,13);}
+function scanClosedRows(rows,iv){
+  if(!rows.length)return rows;const now=tpNow(),last=rows[rows.length-1],date=String(last[0]).slice(0,10);let incomplete=false;
+  if(isIntra(iv)) incomplete=Number(last[6])>Date.now()+8*3600000;
+  else if(iv==='D')incomplete=date===now.date && now.mins<825;
+  else if(iv==='W')incomplete=weekKey(date)===weekKey(now.date) && now.dow>=1 && now.dow<=5 && (now.dow<5 || now.mins<825);
+  else incomplete=monthKey(date)===monthKey(now.date);
+  return incomplete?rows.slice(0,-1):rows;
+}
+function evaluateBottomScan(rows,iv,cfg){
+  rows=scanClosedRows(rows,iv);const n=rows.length,minBars=2*Math.min(cfg.half*cfg.mult,250)+2*cfg.smooth+3;
+  if(n<Math.max(40,minBars))return {kind:'insufficient'};
+  const curr=makeBars(rows,iv,true),prev=makeBars(rows.slice(0,-1),iv,true);
+  const lowerNow=calcSimpleTMA(curr,cfg).lower[n-1],lowerPrev=calcSimpleTMA(prev,cfg).lower[n-2], k=scanShortWave(curr)[n-1];
+  if(!Number.isFinite(lowerNow)||!Number.isFinite(lowerPrev)||!Number.isFinite(k))return {kind:'insufficient'};
+  return {kind:curr.l[n-1]<lowerNow && prev.l[n-2]>=lowerPrev && k<20?'match':'no', date:curr.d[n-1],low:curr.l[n-1],close:curr.c[n-1],lower:lowerNow,k};
+}
+async function bottomScanUniverse(){
+  const rows=await finmind({dataset:'TaiwanStockInfo'}),latest=new Map();
+  for(const row of rows){const id=String(row.stock_id||'').trim(),old=latest.get(id);if(id&&(!old||String(row.date||'')>String(old.date||'')))latest.set(id,row);}
+  return [...latest.values()].filter(r=>{
+    const id=String(r.stock_id||'').trim(), cat=String(r.industry_category||''),market=String(r.type||'').toLowerCase();
+    return (market==='twse'||market==='tpex') && (/^[1-9]\d{3}$/.test(id)||(/ETF/i.test(cat)&&/^\d{4,6}[A-Z]?$/.test(id)));
+  }).map(r=>({id:String(r.stock_id),name:String(r.stock_name||''),market:String(r.type||'')})).sort((a,b)=>a.id.localeCompare(b.id));
+}
+async function bottomScanRows(id,iv,dates){
+  if(!isIntra(iv)){
+    const raw=await finmind({dataset:UI.adj?'TaiwanStockPriceAdj':'TaiwanStockPrice',data_id:id,start_date:UI.start,end_date:tpNow().date});
+    const daily=stockRows(raw);return {rows:aggregate(daily,iv),lastDay:daily.length?String(daily[daily.length-1][0]).slice(0,10):''};
+  }
+  const sym={kind:'stock',id},fetchDay=Number(iv)>=30?kbarDay30:kbarDay,per=[];
+  for(const date of dates){if(bottomScanState.stop)throw new Error('SCAN_STOP');per.push(await fetchDay(sym,date));k30Mem.delete('S:'+id+':'+date);kMem.delete('S:'+id+':'+date);await sleep(180);}
+  const bars=intradayBars(dates,per,sym,Number(iv),false,dates[0]);return {rows:bars,lastDay:bars.length?String(bars[bars.length-1][0]).slice(0,10):''};
+}
+scanEl('bottomScanStart').onclick=async()=>{
+  if(bottomScanState.running)return;
+  if(!getToken()){scanEl('bottomScanStatus').textContent='請先在頁面上方儲存 FinMind 憑證，再開始掃描。';return;}
+  const iv=scanEl('bottomScanPeriod').value,cfg={half:TMA_CFG.half,mult:TMA_CFG.mult,smooth:TMA_CFG.smooth,dev:TMA_CFG.dev};
+  const status=scanEl('bottomScanStatus'),list=scanEl('bottomScanList');list.replaceChildren();bottomScanState.running=true;bottomScanState.stop=false;
+  scanEl('bottomScanStart').disabled=true;scanEl('bottomScanPeriod').disabled=true;scanEl('bottomScanStop').disabled=false;
+  let checked=0,matched=0,failed=0,insufficient=0,stale=0,total=0;const seenDates=new Map();
+  try{
+    status.textContent='正在載入上市櫃股票與 ETF 清單…';const universe=await bottomScanUniverse();total=universe.length;if(!total)throw new Error('找不到上市櫃股票與 ETF 清單');
+    const anchorRaw=stockRows(await finmind({dataset:'TaiwanStockPrice',data_id:'2330',start_date:isoDay(dayMs(tpNow().date)-30),end_date:tpNow().date}));
+    const anchorRows=scanClosedRows(anchorRaw,'D');const anchor=anchorRows.length?String(anchorRows[anchorRows.length-1][0]).slice(0,10):'';
+    if(!anchor)throw new Error('無法確認最新交易資料日期，未執行掃描');
+    const days=isIntra(iv)?({5:18,15:28,30:50,60:90,240:180}[iv]):0;
+    const dates=days?await tradingDates(days):null;if(dates&&dates.length<days-3)throw new Error('交易日資料不足，無法完整掃描');
+    for(const item of universe){
+      if(bottomScanState.stop)break;
+      try{
+        const data=await bottomScanRows(item.id,iv,dates);if(bottomScanState.stop)break;
+        const rows=data.rows,lastRaw=data.lastDay;
+        if(!lastRaw||lastRaw<anchor){stale++;}
+        else {
+          const result=evaluateBottomScan(rows,iv,cfg);
+          if(result.kind==='insufficient')insufficient++;
+          else if(result.kind==='match'){
+            matched++;const btn=document.createElement('button');btn.type='button';btn.className='iconbtn';btn.textContent=item.id+' '+item.name+'｜短波 '+result.k.toFixed(1)+'｜'+result.date;
+            btn.title='最低 '+result.low.toFixed(2)+'；黃色下軌 '+result.lower.toFixed(2)+'；收盤 '+result.close.toFixed(2);
+            btn.onclick=()=>{UI.interval=iv;saveUI();syncToolbar();view.right=NaN;cross=null;pinned=false;resetY();loadSymbol(item.id);scanEl('bottomScan').hidden=true;scanEl('bottomScanToggle').setAttribute('aria-expanded','false');window.scrollTo({top:0,behavior:'smooth'});};list.appendChild(btn);
+          }
+          if(result.date)seenDates.set(result.date,(seenDates.get(result.date)||0)+1);
+        }
+      }catch(e){if(e.message==='SCAN_STOP')break;failed++;if(/額度|權限|會員|token|憑證/i.test(e.message)){bottomScanState.stop=true;status.textContent='掃描中止：'+e.message;}}
+      checked++;if(!bottomScanState.stop)status.textContent='掃描 '+checked+'／'+total+'｜符合 '+matched+'｜資料不足 '+insufficient+'｜資料較舊 '+stale+'｜讀取失敗 '+failed+'；基準日 '+anchor;
+      await sleep(180);
+    }
+    if(bottomScanState.stop)status.textContent+='（未完成，請勿視為全市場結果）';
+    else status.textContent='掃描完成 '+checked+'／'+total+'｜符合 '+matched+'｜資料不足 '+insufficient+'｜資料較舊 '+stale+'｜讀取失敗 '+failed+'；基準日 '+anchor+(matched?'':'。目前沒有符合的可用資料。');
+  }catch(e){status.textContent='未完成掃描：'+e.message;}
+  finally{bottomScanState.running=false;scanEl('bottomScanStart').disabled=false;scanEl('bottomScanPeriod').disabled=false;scanEl('bottomScanStop').disabled=true;}
+};
+
 /* ═════════════ boot ═════════════ */
 var URL_ON = new URLSearchParams(location.search).get('on') || '';
 /* ═════════════ 選色盤（取代原生的 <input type=color>） ═════════════
