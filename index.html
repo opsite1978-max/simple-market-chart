@@ -536,6 +536,15 @@ legend{font:600 12px var(--sans);color:var(--accent);padding:0;margin-bottom:6px
     <button class="iconbtn" id="btnSettings">指標設定</button>
   </div>
 
+  <div class="bar" id="tmaControls" style="padding:8px 10px;background:var(--panel);border:1px solid var(--line);border-radius:6px">
+    <button type="button" class="iconbtn" id="tmaToggle" aria-pressed="true">TMA+CG 通道：開</button>
+    <label>模式 <select id="tmaMode" class="selp"><option value="smooth">平滑通道</option><option value="live">即時通道</option><option value="both">兩者</option></select></label>
+    <label>半長度 <input id="tmaHalf" type="number" min="5" max="200" style="width:62px" aria-label="TMA 半長度"></label>
+    <label>倍數 <input id="tmaMult" type="number" min="1" max="8" style="width:50px" aria-label="TMA 週期放大倍數"></label>
+    <label>寬度 <input id="tmaDev" type="number" min="0.1" max="20" step="0.1" style="width:64px" aria-label="TMA 通道寬度"></label>
+    <label>平滑 <input id="tmaSmooth" type="number" min="0" max="60" style="width:50px" aria-label="TMA 上下軌平滑"></label>
+    <span id="tmaNote" style="color:var(--muted);font-size:12px"></span>
+  </div>
   <div class="msg ok" id="msg" role="status"><span class="dot"></span><span id="msgText">準備中…</span></div>
 
   <div class="tools" id="tools" role="toolbar" aria-label="畫圖工具">
@@ -6119,6 +6128,46 @@ function makeBars(rows, iv, sample){
   return b;
 }
 
+// TMA+CG PRO: translated from the user-provided Pine source.
+function calcSimpleTMA(b, cfg){
+  const H = Math.min(cfg.half * cfg.mult, 250), sm = cfg.smooth, lag = H + sm;
+  const fl = 2 * H + 1, decay = (fl - 1) / fl, wl = (H + 1) * (H + 2) / 2;
+  const source = Array.from({length:b.n}, (_,i) => (b.h[i] + b.l[i] + 2*b.c[i])/4);
+  const liveMid = nanArr(b.n), liveUp = nanArr(b.n), liveDn = nanArr(b.n);
+  const fMid = nanArr(b.n), fUp = nanArr(b.n), fDn = nanArr(b.n);
+  const upper = nanArr(b.n), lower = nanArr(b.n), mid = nanArr(b.n);
+  let nums = [], baseU = NaN, baseD = NaN, currentMid = [], currentU = [], currentD = [];
+  for(let t=H;t<b.n;t++){
+    let seed=0; for(let k=0;k<=H;k++) seed += source[t-k]*(H+1-k); seed /= wl;
+    for(let j=0;j<nums.length;j++) nums[j] += (H-j)*source[t];
+    nums.unshift(seed*wl); if(nums.length>H+1) nums.pop();
+    let bu=baseU,bd=baseD; currentMid=new Array(nums.length);currentU=new Array(nums.length);currentD=new Array(nums.length);
+    for(let o=nums.length-1;o>=0;o--){
+      const den=wl+o*(H+1)-o*(o+1)/2, m=nums[o]/den, d=source[t-o]-m, d2=d*d;
+      if(Number.isNaN(bu)){bu=d>=0?d2:0;bd=d>=0?0:d2;}
+      else {bu=bu*decay+(d>=0?d2/fl:0);bd=bd*decay+(d>=0?0:d2/fl);}
+      if(o===H){baseU=bu;baseD=bd;}
+      currentMid[o]=m;currentU[o]=cfg.dev*Math.sqrt(bu);currentD[o]=cfg.dev*Math.sqrt(bd);
+    }
+    liveMid[t]=currentMid[0];liveUp[t]=currentMid[0]+currentU[0];liveDn[t]=currentMid[0]-currentD[0];
+    if(nums.length===H+1){fMid[t]=currentMid[H];fUp[t]=currentU[H];fDn[t]=currentD[H];}
+  }
+  const smoothWidth=a=>sma(sma(a,sm+1),sm+1), su=smoothWidth(fUp), sd=smoothWidth(fDn);
+  for(let t=0;t<b.n;t++){
+    const i=t-lag, m=t>=sm?fMid[t-sm]:NaN;
+    if(i>=0 && Number.isFinite(m) && Number.isFinite(su[t]) && Number.isFinite(sd[t])){mid[i]=m;upper[i]=m+su[t];lower[i]=m-sd[t];}
+  }
+  // Last HL+SM bars use the same truncated triangular smoothing as Pine's polylines.
+  const t=b.n-1;
+  if(t>=0 && t>=sm && Number.isFinite(fMid[t-sm]) && Number.isFinite(su[t])){
+    const cu=currentU.slice(),cd=currentD.slice();
+    if(sm>0) for(let k=1;k<=2*sm;k++){cu.push(t>=k?fUp[t-k]:NaN);cd.push(t>=k?fDn[t-k]:NaN);}
+    const width=(a,o)=>{let sum=0,w=0;for(let q=-sm;q<=sm;q++){let k=o+q;if(k>=0&&k<a.length&&Number.isFinite(a[k])){const c=sm+1-Math.abs(q);sum+=c*a[k];w+=c;}}return w?sum/w:NaN;};
+    for(let o=lag;o>=0;o--){const i=t-o;if(i<0)continue;const m=o<=H?currentMid[o]:fMid[t-(o-H)];const u=width(cu,o),d=width(cd,o);if(Number.isFinite(m)&&Number.isFinite(u)&&Number.isFinite(d)){mid[i]=m;upper[i]=m+u;lower[i]=m-d;}}
+  }
+  return {mid,upper,lower,liveMid,liveUp,liveDn};
+}
+
 // 背景資料（籌碼、大盤、股本…）陸續到齊時合併成一次重算，不會連續卡好幾次
 let recSoonT = 0;
 function recomputeSoon(){ clearTimeout(recSoonT); recSoonT = setTimeout(recompute, 60); }
@@ -6129,6 +6178,7 @@ function recompute(){
   const rows0 = RAW.rows;   // 一律顯示完整行情，不使用模擬回放
   B = makeBars(RAW.tf && RAW.tf !== 'D' ? rows0 : aggregate(rows0, iv), iv, RAW.sample);
   R = {};
+  if (TMA_CFG.on) R.simpleTMA = calcSimpleTMA(B, TMA_CFG);
   for (const [k, fn] of [['vwb', calcVWB], ['vwz', calcVWZ], ['vwd', calcVWD], ['bbot', calcBBOT], ['valley', calcVALLEY], ['turtle', calcTURTLE], ['intent', calcINTENT], ['degen', calcDEGEN], ['jp', calcJP], ['bs', calcBS], ['mwr', calcMWR], ['tmp', calcTMP], ['ml', calcML], ['b4', calcB4], ['sf', calcSF], ['sxd', calcSXD], ['cp', calcCP], ['dk', calcDK], ['zx', calcZX], ['ls', calcLS], ['md', calcMD], ['bao', calcBAO], ['bd', calcBD], ['km', calcKM], ['kmo', calcKMO], ['vxt', calcVXT], ['dco', calcDCO], ['bwt', calcBWT], ['ym', calcYM], ['sdb', calcSDB], ['cci', calcCCI], ['fz', calcFZ], ['kp', calcKP], ['jj', calcJJ], ['qj', calcQJ], ['cd', calcCD], ['smi', calcSMI], ['tp', calcTP], ['lbb', calcLBB], ['wl', calcWL], ['sy', calcSY], ['hm', calcHM], ['vo', calcVO], ['xg', calcXG], ['camo', calcCAMO], ['so', calcSO], ['dz', calcDZ], ['lx', calcLX], ['lhb', calcLHB], ['jw', calcJW], ['op', calcOP], ['opv', calcOPV], ['atm', calcATM], ['bz', calcBZ], ['jgn', calcJGN], ['ql', calcQL], ['qlw', calcQLW], ['kui', calcKUI], ['hpm', calcHPM], ['jm', calcJM], ['ct', calcCT]]){
     // 用到才算：只有開著的副圖／主圖標記會真的計算，關掉的指標不花時間（以前每次都把 39 個指標全部重算）
     const obj = R, bars = B, fix = v => { Object.defineProperty(obj, k, { value:v, writable:true, configurable:true, enumerable:true }); return v; };
@@ -6607,6 +6657,9 @@ function drawMain(p, i0, i1, ci){
     else arrs.push(r.u1, r.l1);
   }
   if (ok && mode === '只有趨勢線') arrs.push(r.trend);
+  const tma = R.simpleTMA;
+  if (tma && TMA_CFG.mode !== 'live') arrs.push(tma.upper,tma.lower);
+  if (tma && TMA_CFG.mode !== 'smooth') arrs.push(tma.liveUp,tma.liveDn);
   const [mn0, mx0] = extent(arrs, i0, i1, ok ? markerExtra(r.ev, i0, i1) : null);
   const pad = (mx0 - mn0) * 0.04;
   S = makeScale(p.top, p.h, ...rng('main', mn0 - pad, mx0 + pad), 42, 8);
@@ -6691,6 +6744,11 @@ function drawMain(p, i0, i1, ci){
       strokeSeries(sb, i => (r.state[i] === r.state[i - 1]) ? bandOf(i) : null, i0, i1, q.bandWidth || 2);
     } else strokeSeries(i => r.trend[i], trendOf, i0, i1, q.trendWidth);
     visibleMarkers(r.ev, i0, i1);
+  }
+  if (tma){
+    const line=(a,c,w,d)=>strokeSeries(i=>a[i],()=>c,i0,i1,w,d);
+    if(TMA_CFG.mode !== 'live'){line(tma.upper,'#ffd400',2);line(tma.lower,'#ffd400',2);line(tma.mid,'#9e9e9e',1);}
+    if(TMA_CFG.mode !== 'smooth'){line(tma.liveUp,'#29b6f6',1);line(tma.liveDn,'#29b6f6',1);line(tma.liveMid,'#29b6f6',1,[4,3]);}
   }
   if (true){
     axisTag(B.c[B.n - 1], B.c[B.n - 1] >= B.o[B.n - 1] ? CC.up : CC.down, '#fff', fmtP);
@@ -12317,6 +12375,19 @@ document.getElementById('btScrim').onclick = closeBT;
 window.addEventListener('keydown', e => { if (e.key === 'Escape' && !document.getElementById('btModal').hidden) closeBT(); });
 window.addEventListener('resize', () => { if (!document.getElementById('btModal').hidden && BTRES) btDrawEq(BTRES); });
 
+// Separate settings keep the original chart and saved drawings intact.
+const TMA_CFG = Object.assign({on:true,mode:'smooth',half:56,mult:1,dev:1.618,smooth:12}, LS.get(PFX+'tmaChannel',{}));
+function tmaControls(){
+  const $=id=>document.getElementById(id), toggle=$('tmaToggle');
+  toggle.textContent='TMA+CG 通道：'+(TMA_CFG.on?'開':'關');toggle.setAttribute('aria-pressed',String(!!TMA_CFG.on));
+  $('tmaMode').value=TMA_CFG.mode;for(const [id,k] of [['tmaHalf','half'],['tmaMult','mult'],['tmaDev','dev'],['tmaSmooth','smooth']]) $(id).value=TMA_CFG[k];
+  $('tmaNote').textContent=!TMA_CFG.on?'':TMA_CFG.mode==='live'?'即時線：歷史已收盤值不回改':'平滑通道含未定案區，右側會重繪；非買賣訊號';
+}
+function tmaUpdate(){LS.set(PFX+'tmaChannel',TMA_CFG);tmaControls();recompute();}
+document.getElementById('tmaToggle').onclick=()=>{TMA_CFG.on=!TMA_CFG.on;tmaUpdate();};
+document.getElementById('tmaMode').onchange=e=>{TMA_CFG.mode=e.target.value;tmaUpdate();};
+for(const [id,k,min,max,integer] of [['tmaHalf','half',5,200,true],['tmaMult','mult',1,8,true],['tmaDev','dev',0.1,20,false],['tmaSmooth','smooth',0,60,true]]) document.getElementById(id).onchange=e=>{let v=Number(e.target.value);if(!Number.isFinite(v))v=TMA_CFG[k];v=Math.min(max,Math.max(min,v));TMA_CFG[k]=integer?Math.round(v):v;tmaUpdate();};
+tmaControls();
 /* ═════════════ boot ═════════════ */
 var URL_ON = new URLSearchParams(location.search).get('on') || '';
 /* ═════════════ 選色盤（取代原生的 <input type=color>） ═════════════
