@@ -550,6 +550,7 @@ legend{font:600 12px var(--sans);color:var(--accent);padding:0;margin-bottom:6px
     <button type="button" class="iconbtn" id="resToggle">共振轉折：開</button>
     <label>外層週期倍數 <input id="outerRatio" type="number" min="1.5" max="6" step="0.5" style="width:54px" aria-label="外層週期倍數"></label>
     <label>外層寬度 <input id="outerDev" type="number" min="0.1" max="20" step="0.1" style="width:58px" aria-label="外層通道寬度"></label>
+    <label>通道間距×ATR <input id="outerSpacing" type="number" min="0.1" max="3" step="0.1" style="width:54px" aria-label="通道間距 ATR 倍數"></label>
     <label>有效根數 <input id="resWindow" type="number" min="2" max="60" style="width:50px" aria-label="共振有效根數"></label>
     <label>同向間隔 <input id="resCool" type="number" min="1" max="200" style="width:50px" aria-label="共振同向間隔"></label>
     <span id="resNote" style="color:var(--muted);font-size:12px"></span>
@@ -6182,8 +6183,8 @@ function calcChannelResonance(b, inner, outer, cfg){
   const marks=[], n=b.n, gap=cfg.cool, look=cfg.window, margin=cfg.margin;
   let touchL=-1e9,touchH=-1e9,turnL=-1e9,turnH=-1e9,lastL=-1e9,lastH=-1e9;
   for(let i=2;i<n;i++){
-    const low=Math.min(inner.liveDn[i],outer.liveDn[i]);
-    const high=Math.max(inner.liveUp[i],outer.liveUp[i]);
+    const low=outer.liveDn[i];
+    const high=outer.liveUp[i];
     const width=high-low;
     if(!Number.isFinite(width)||width<=0) continue;
     if(b.l[i]<=low+margin*width) touchL=i;
@@ -6201,17 +6202,22 @@ function calcChannelResonance(b, inner, outer, cfg){
   }
   return marks;
 }
-function makeOuterEnvelope(inner,big){
+function makeOuterEnvelope(inner,big,b,cfg){
   const n=inner.upper.length, up=nanArr(n),dn=nanArr(n),upLive=nanArr(n),dnLive=nanArr(n);
+  const atr=rma(trueRange(b.h,b.l,b.c),20);
+  // 光滑極大／極小值，外軌始終至少離內軌一定的波動距離。
+  function smoothMax(x,y,e){return (x+y+Math.hypot(x-y,e))/2;}
+  function smoothMin(x,y,e){return (x+y-Math.hypot(x-y,e))/2;}
   for(let i=0;i<n;i++){
-    if(Number.isFinite(big.upper[i])&&Number.isFinite(inner.upper[i]))up[i]=Math.max(big.upper[i],inner.upper[i]);
-    if(Number.isFinite(big.lower[i])&&Number.isFinite(inner.lower[i]))dn[i]=Math.min(big.lower[i],inner.lower[i]);
-    if(Number.isFinite(big.liveUp[i])&&Number.isFinite(inner.liveUp[i]))upLive[i]=Math.max(big.liveUp[i],inner.liveUp[i]);
-    if(Number.isFinite(big.liveDn[i])&&Number.isFinite(inner.liveDn[i]))dnLive[i]=Math.min(big.liveDn[i],inner.liveDn[i]);
+    const spacing=Math.max(Number.isFinite(atr[i]) ? atr[i]*cfg.spacing : 0, Math.abs(b.c[i])*0.001, 1e-8);
+    const blend=spacing*0.25;
+    if(Number.isFinite(big.upper[i])&&Number.isFinite(inner.upper[i]))up[i]=smoothMax(big.upper[i],inner.upper[i]+spacing,blend);
+    if(Number.isFinite(big.lower[i])&&Number.isFinite(inner.lower[i]))dn[i]=smoothMin(big.lower[i],inner.lower[i]-spacing,blend);
+    if(Number.isFinite(big.liveUp[i])&&Number.isFinite(inner.liveUp[i]))upLive[i]=smoothMax(big.liveUp[i],inner.liveUp[i]+spacing,blend);
+    if(Number.isFinite(big.liveDn[i])&&Number.isFinite(inner.liveDn[i]))dnLive[i]=smoothMin(big.liveDn[i],inner.liveDn[i]-spacing,blend);
   }
   return {upper:up,lower:dn,liveUp:upLive,liveDn:dnLive};
 }
-
 // 背景資料（籌碼、大盤、股本…）陸續到齊時合併成一次重算，不會連續卡好幾次
 let recSoonT = 0;
 function recomputeSoon(){ clearTimeout(recSoonT); recSoonT = setTimeout(recompute, 60); }
@@ -6227,8 +6233,8 @@ function recompute(){
     if(RES_CFG.outer || RES_CFG.signals){
       const half=Math.min(250,Math.max(1,Math.round(Math.min(TMA_CFG.half*TMA_CFG.mult,250)*RES_CFG.ratio)));
       R.bigTMA=calcSimpleTMA(B,{half,mult:1,dev:RES_CFG.dev,smooth:TMA_CFG.smooth});
-      R.outerEnvelope=makeOuterEnvelope(R.simpleTMA,R.bigTMA);
-      if(RES_CFG.signals) R.resMarks=calcChannelResonance(B,R.simpleTMA,R.bigTMA,RES_CFG);
+      R.outerEnvelope=makeOuterEnvelope(R.simpleTMA,R.bigTMA,B,RES_CFG);
+      if(RES_CFG.signals) R.resMarks=calcChannelResonance(B,R.simpleTMA,R.outerEnvelope,RES_CFG);
     }
   }
   for (const [k, fn] of [['vwb', calcVWB], ['vwz', calcVWZ], ['vwd', calcVWD], ['bbot', calcBBOT], ['valley', calcVALLEY], ['turtle', calcTURTLE], ['intent', calcINTENT], ['degen', calcDEGEN], ['jp', calcJP], ['bs', calcBS], ['mwr', calcMWR], ['tmp', calcTMP], ['ml', calcML], ['b4', calcB4], ['sf', calcSF], ['sxd', calcSXD], ['cp', calcCP], ['dk', calcDK], ['zx', calcZX], ['ls', calcLS], ['md', calcMD], ['bao', calcBAO], ['bd', calcBD], ['km', calcKM], ['kmo', calcKMO], ['vxt', calcVXT], ['dco', calcDCO], ['bwt', calcBWT], ['ym', calcYM], ['sdb', calcSDB], ['cci', calcCCI], ['fz', calcFZ], ['kp', calcKP], ['jj', calcJJ], ['qj', calcQJ], ['cd', calcCD], ['smi', calcSMI], ['tp', calcTP], ['lbb', calcLBB], ['wl', calcWL], ['sy', calcSY], ['hm', calcHM], ['vo', calcVO], ['xg', calcXG], ['camo', calcCAMO], ['so', calcSO], ['dz', calcDZ], ['lx', calcLX], ['lhb', calcLHB], ['jw', calcJW], ['op', calcOP], ['opv', calcOPV], ['atm', calcATM], ['bz', calcBZ], ['jgn', calcJGN], ['ql', calcQL], ['qlw', calcQLW], ['kui', calcKUI], ['hpm', calcHPM], ['jm', calcJM], ['ct', calcCT]]){
@@ -12435,7 +12441,7 @@ window.addEventListener('resize', () => { if (!document.getElementById('btModal'
 
 // Separate settings keep the original chart and saved drawings intact.
 const TMA_CFG = Object.assign({on:true,mode:'smooth',half:56,mult:1,dev:1.618,smooth:12}, LS.get(PFX+'tmaChannel',{}));
-const RES_CFG=Object.assign({outer:true,signals:true,ratio:3,dev:2.4,window:12,cool:20,margin:0.15},LS.get(PFX+'resChannel',{}));
+const RES_CFG=Object.assign({outer:true,signals:true,ratio:3,dev:2.4,spacing:0.6,window:12,cool:20,margin:0.15},LS.get(PFX+'resChannel',{}));
 function tmaControls(){
   const $=id=>document.getElementById(id), toggle=$('tmaToggle');
   toggle.textContent='TMA+CG 通道：'+(TMA_CFG.on?'開':'關');toggle.setAttribute('aria-pressed',String(!!TMA_CFG.on));
@@ -12450,13 +12456,13 @@ tmaControls();
 function resControls(){
   const $=id=>document.getElementById(id);
   for(const [id,k,label] of [['outerToggle','outer','大通道'],['resToggle','signals','共振轉折']]){ $(id).textContent=label+'：'+(RES_CFG[k]?'開':'關');$(id).setAttribute('aria-pressed',String(!!RES_CFG[k])); }
-  for(const [id,k] of [['outerRatio','ratio'],['outerDev','dev'],['resWindow','window'],['resCool','cool']])$(id).value=RES_CFG[k];
+  for(const [id,k] of [['outerRatio','ratio'],['outerDev','dev'],['outerSpacing','spacing'],['resWindow','window'],['resCool','cool']])$(id).value=RES_CFG[k];
   const small=Math.min(TMA_CFG.half*TMA_CFG.mult,250),big=Math.min(250,Math.round(small*RES_CFG.ratio));
   $('resNote').textContent='紅▲／綠▼＝收盤確認；訊號用即時值，不追溯平滑線。有效半長度 '+small+'／'+big+(big<=small?'（已達上限，無法再放大）':'');
 }
 function resUpdate(){LS.set(PFX+'resChannel',RES_CFG);resControls();recompute();}
 for(const [id,k] of [['outerToggle','outer'],['resToggle','signals']])document.getElementById(id).onclick=()=>{RES_CFG[k]=!RES_CFG[k];resUpdate();};
-for(const [id,k,min,max,integer] of [['outerRatio','ratio',1.5,6,false],['outerDev','dev',0.1,20,false],['resWindow','window',2,60,true],['resCool','cool',1,200,true]])document.getElementById(id).onchange=e=>{let v=Number(e.target.value);if(!Number.isFinite(v))v=RES_CFG[k];v=Math.max(min,Math.min(max,v));RES_CFG[k]=integer?Math.round(v):v;resUpdate();};
+for(const [id,k,min,max,integer] of [['outerRatio','ratio',1.5,6,false],['outerDev','dev',0.1,20,false],['outerSpacing','spacing',0.1,3,false],['resWindow','window',2,60,true],['resCool','cool',1,200,true]])document.getElementById(id).onchange=e=>{let v=Number(e.target.value);if(!Number.isFinite(v))v=RES_CFG[k];v=Math.max(min,Math.min(max,v));RES_CFG[k]=integer?Math.round(v):v;resUpdate();};
 resControls();
 /* ═════════════ boot ═════════════ */
 var URL_ON = new URLSearchParams(location.search).get('on') || '';
@@ -12564,5 +12570,6 @@ if (document.fonts && document.fonts.ready) document.fonts.ready.then(schedule);
 
 </body>
 </html>
+
 
 
