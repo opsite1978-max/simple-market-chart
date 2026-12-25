@@ -555,6 +555,12 @@ legend{font:600 12px var(--sans);color:var(--accent);padding:0;margin-bottom:6px
     <label>倍數3 <input id="hwDev3" type="number" min="0.1" max="10" step="0.01" style="width:56px" aria-label="Highway 第三層倍數"></label>
     <span id="hwNote" style="color:var(--muted);font-size:12px"></span>
   </div>
+  <div class="bar" id="superControls" style="padding:8px 10px;background:var(--panel);border:1px solid var(--line);border-radius:6px">
+    <button type="button" class="iconbtn" id="superToggle">轉折通道近似：開</button>
+    <label>確認根數 <input id="superGap" type="number" min="1" max="50" style="width:55px"></label>
+    <label>顯示根數 <input id="superBars" type="number" min="50" max="5000" style="width:65px"></label>
+    <span style="color:var(--muted);font-size:12px">近似版：以左右高低點確認轉折，箭頭延遲確認；並非原指標公式</span>
+  </div>
   <div class="msg ok" id="msg" role="status"><span class="dot"></span><span id="msgText">準備中…</span></div>
 
   <div class="tools" id="tools" role="toolbar" aria-label="畫圖工具">
@@ -6200,6 +6206,18 @@ function calcHighwayApprox(b,cfg){
   return {mid,ups,dns};
 }
 
+// Confirmed swing points: mark at confirmation bar, never retroactively move signals.
+function calcSuperApprox(b,cfg){
+  const n=b.n, gap=cfg.gap, upper=Array(n).fill(NaN),lower=Array(n).fill(NaN),up=Array(n).fill(false),down=Array(n).fill(false);
+  let hi=NaN,lo=NaN;
+  for(let i=0;i<n;i++){
+    const pivot=i-gap;
+    if(pivot>=gap){let isH=true,isL=true;for(let j=pivot-gap;j<=i;j++){if(j===pivot)continue;if(b.h[j]>=b.h[pivot])isH=false;if(b.l[j]<=b.l[pivot])isL=false;}
+      if(isH){hi=b.h[pivot];down[i]=true;} if(isL){lo=b.l[pivot];up[i]=true;}}
+    if(i>=n-cfg.bars){upper[i]=hi;lower[i]=lo;}else{up[i]=false;down[i]=false;}
+  }return {upper,lower,up,down};
+}
+
 // 背景資料（籌碼、大盤、股本…）陸續到齊時合併成一次重算，不會連續卡好幾次
 let recSoonT = 0;
 function recomputeSoon(){ clearTimeout(recSoonT); recSoonT = setTimeout(recompute, 60); }
@@ -6210,6 +6228,7 @@ function recompute(){
   const rows0 = RAW.rows;   // 一律顯示完整行情，不使用模擬回放
   B = makeBars(RAW.tf && RAW.tf !== 'D' ? rows0 : aggregate(rows0, iv), iv, RAW.sample);
   R = {};
+  if(SUPER_CFG.on) R.superApprox=calcSuperApprox(B,SUPER_CFG);
   if(HW_CFG.on) R.highwayApprox=calcHighwayApprox(B,HW_CFG);
   if (TMA_CFG.on) R.simpleTMA = calcSimpleTMA(B, TMA_CFG);
   for (const [k, fn] of [['vwb', calcVWB], ['vwz', calcVWZ], ['vwd', calcVWD], ['bbot', calcBBOT], ['valley', calcVALLEY], ['turtle', calcTURTLE], ['intent', calcINTENT], ['degen', calcDEGEN], ['jp', calcJP], ['bs', calcBS], ['mwr', calcMWR], ['tmp', calcTMP], ['ml', calcML], ['b4', calcB4], ['sf', calcSF], ['sxd', calcSXD], ['cp', calcCP], ['dk', calcDK], ['zx', calcZX], ['ls', calcLS], ['md', calcMD], ['bao', calcBAO], ['bd', calcBD], ['km', calcKM], ['kmo', calcKMO], ['vxt', calcVXT], ['dco', calcDCO], ['bwt', calcBWT], ['ym', calcYM], ['sdb', calcSDB], ['cci', calcCCI], ['fz', calcFZ], ['kp', calcKP], ['jj', calcJJ], ['qj', calcQJ], ['cd', calcCD], ['smi', calcSMI], ['tp', calcTP], ['lbb', calcLBB], ['wl', calcWL], ['sy', calcSY], ['hm', calcHM], ['vo', calcVO], ['xg', calcXG], ['camo', calcCAMO], ['so', calcSO], ['dz', calcDZ], ['lx', calcLX], ['lhb', calcLHB], ['jw', calcJW], ['op', calcOP], ['opv', calcOPV], ['atm', calcATM], ['bz', calcBZ], ['jgn', calcJGN], ['ql', calcQL], ['qlw', calcQLW], ['kui', calcKUI], ['hpm', calcHPM], ['jm', calcJM], ['ct', calcCT]]){
@@ -6693,6 +6712,7 @@ function drawMain(p, i0, i1, ci){
   const tma = R.simpleTMA;
   if (tma && TMA_CFG.on && TMA_CFG.mode !== 'live') arrs.push(tma.upper,tma.lower);
   if (tma && TMA_CFG.on && TMA_CFG.mode !== 'smooth') arrs.push(tma.liveUp,tma.liveDn);
+  const sup=R.superApprox; if(sup) arrs.push(sup.upper,sup.lower);
   const hw=R.highwayApprox; if(hw) arrs.push(hw.ups[2],hw.dns[2]);
   const [mn0, mx0] = extent(arrs, i0, i1, ok ? markerExtra(r.ev, i0, i1) : null);
   const pad = (mx0 - mn0) * 0.04;
@@ -6788,6 +6808,13 @@ function drawMain(p, i0, i1, ci){
     if(TMA_CFG.on && TMA_CFG.mode !== 'live'){line(tma.upper,'#ffd400',2);line(tma.lower,'#ffd400',2);line(tma.mid,'#9e9e9e',1);}
     if(TMA_CFG.on && TMA_CFG.mode !== 'smooth'){line(tma.liveUp,'#29b6f6',1);line(tma.liveDn,'#29b6f6',1);line(tma.liveMid,'#29b6f6',1,[4,3]);}
 
+  }
+  if(sup){
+    strokeSeries(i=>sup.upper[i],()=> '#eb3030',i0,i1,1.4);
+    strokeSeries(i=>sup.lower[i],()=> '#17b75c',i0,i1,1.4);
+    ctx.save();ctx.textAlign='center';ctx.font='bold 16px sans-serif';
+    for(let i=i0;i<=i1;i++){if(sup.up[i]){ctx.fillStyle='#17b75c';ctx.fillText('▲',X(i),S.y(B.l[i])+17);} if(sup.down[i]){ctx.fillStyle='#eb3030';ctx.fillText('▼',X(i),S.y(B.h[i])-7);}}
+    ctx.restore();
   }
   if(hw){
     const colors=['#22cde3','#ee4e4e','#a90000'];
@@ -12420,6 +12447,12 @@ window.addEventListener('keydown', e => { if (e.key === 'Escape' && !document.ge
 window.addEventListener('resize', () => { if (!document.getElementById('btModal').hidden && BTRES) btDrawEq(BTRES); });
 
 // Separate settings keep the original chart and saved drawings intact.
+const SUPER_CFG=Object.assign({on:true,gap:4,bars:500},LS.get(PFX+'superApprox',{}));
+function superControls(){document.getElementById('superToggle').textContent='轉折通道近似：'+(SUPER_CFG.on?'開':'關');document.getElementById('superToggle').setAttribute('aria-pressed',String(!!SUPER_CFG.on));document.getElementById('superGap').value=SUPER_CFG.gap;document.getElementById('superBars').value=SUPER_CFG.bars;}
+function superUpdate(){LS.set(PFX+'superApprox',SUPER_CFG);superControls();recompute();}
+document.getElementById('superToggle').onclick=()=>{SUPER_CFG.on=!SUPER_CFG.on;superUpdate();};
+for(const [id,key,min,max] of [['superGap','gap',1,50],['superBars','bars',50,5000]])document.getElementById(id).onchange=e=>{let v=Number(e.target.value);SUPER_CFG[key]=Number.isFinite(v)?Math.round(Math.max(min,Math.min(max,v))):SUPER_CFG[key];superUpdate();};
+superControls();
 const HW_CFG=Object.assign({on:true,mode:'fitted',period:200,degree:4,dev1:1.27,dev2:1.618,dev3:2.618},LS.get(PFX+'highwayApprox',{}));
 const TMA_CFG = Object.assign({on:true,mode:'smooth',half:56,mult:1,dev:1.618,smooth:12}, LS.get(PFX+'tmaChannel',{}));
 function tmaControls(){
